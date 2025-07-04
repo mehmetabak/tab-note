@@ -1,0 +1,114 @@
+/* Base container for the note */
+#tab-note-container {
+  position: fixed;
+  z-index: 2147483647;
+  /* top/left is static; all movement is handled by transform for performance */
+  top: 0;
+  left: 0;
+  width: 350px;
+  min-width: 280px;
+  height: 400px;
+  min-height: 250px;
+  background-color: rgba(40, 40, 40, 0.95);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #e0e0e0;
+  border-radius: 12px;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 15px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  /* Default transition for showing/hiding */
+  transition: opacity 0.2s ease-out, transform 0.2s ease-out;
+  visibility: visible;
+  opacity: 1;
+}
+
+/* HIGH-PERFORMANCE DRAGGING: Disable transitions and hint browser to use GPU */
+#tab-note-container.is-dragging {
+  transition: none;
+  will-change: transform;
+  user-select: none;
+}
+
+#tab-note-container.hidden {
+  opacity: 0;
+  transform: scale(0.95) !important; /* Ensure transform override works */
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Header inspired by macOS */
+#tab-note-header {
+  height: 36px;
+  flex-shrink: 0;
+  cursor: move;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 12px;
+  background-color: rgba(0,0,0,0.2);
+}
+
+.header-controls-left { display: flex; align-items: center; gap: 8px; }
+.header-controls-right { display: flex; align-items: center; gap: 12px; }
+
+.control-btn { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.2); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.control-btn svg { width: 8px; height: 8px; color: rgba(0,0,0,0.6); opacity: 0; transition: opacity 0.1s ease-in-out; }
+#tab-note-header:hover .control-btn svg { opacity: 1; }
+
+.btn-hide { background-color: #fecb2e; }
+.btn-pin { background-color: #28c840; }
+
+.btn-pin .icon-unlocked { display: none; }
+.btn-pin.is-unpinned .icon-unlocked { display: block; }
+.btn-pin.is-unpinned .icon-locked { display: none; }
+
+.header-icon-btn { color: #aaa; cursor: pointer; transition: color 0.2s; }
+.header-icon-btn:hover { color: #fff; }
+.header-icon-btn svg { width: 16px; height: 16px; }
+
+/* Content Area */
+#tab-note-body, #tab-note-settings-panel { flex-grow: 1; position: relative; overflow-y: auto; }
+
+/* Rendered Markdown View */
+#tab-note-content-view {
+  width: 100%; height: 100%; padding: 12px 16px; box-sizing: border-box;
+  overflow-y: auto; line-height: 1.6; font-size: 14px; cursor: pointer; word-wrap: break-word;
+}
+#tab-note-content-view a { color: #58a6ff; text-decoration: none; }
+#tab-note-content-view a:hover { text-decoration: underline; }
+#tab-note-content-view code { background-color: rgba(255,255,255,0.1); padding: 2px 5px; border-radius: 4px; font-family: "SF Mono", "Fira Code", monospace; }
+#tab-note-content-view pre { background-color: #1c1c1c; padding: 12px; border-radius: 8px; overflow-x: auto; }
+#tab-note-content-view h1,h2,h3 { margin-top: 1.2em; margin-bottom: 0.6em; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.3em; }
+
+/* Raw Textarea for Editing */
+#tab-note-content-edit {
+  display: none; width: 100%; height: 100%; padding: 12px 16px; box-sizing: border-box;
+  background-color: #1e1e1e; border: none; outline: none; color: #e0e0e0;
+  font-family: "SF Mono", "Fira Code", monospace; font-size: 14px; line-height: 1.6; resize: none;
+}
+
+#tab-note-resizer { width: 20px; height: 20px; position: absolute; bottom: 0; right: 0; cursor: nwse-resize; z-index: 3; }
+
+/* Settings Panel */
+#tab-note-settings-panel { display: none; padding: 16px; flex-direction: column; gap: 20px; }
+.settings-section { display: flex; flex-direction: column; gap: 8px; }
+.settings-section h3 { margin: 0; font-size: 16px; color: #fff; border-bottom: 1px solid #444; padding-bottom: 8px; margin-bottom: 8px; }
+.settings-label { font-size: 12px; color: #aaa; }
+.settings-control { display: flex; align-items: center; gap: 10px; }
+input[type="range"] { flex-grow: 1; -webkit-appearance: none; background: #444; height: 4px; border-radius: 2px; outline: none; }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; background: #28c840; cursor: pointer; border-radius: 50%; }
+textarea#template-input { width: 100%; height: 100px; background: #1c1c1c; border: 1px solid #444; border-radius: 6px; color: #e0e0e0; padding: 8px; font-family: inherit; resize: vertical; }
+.settings-button { background-color: #28c840; color: white; border: none; padding: 8px 12px; border-radius: 6px; cursor: pointer; transition: background-color 0.2s, color 0.2s; }
+.settings-button:hover { background-color: #34d399; }
+#all-notes-search { width: 100%; background: #1c1c1c; border: 1px solid #444; border-radius: 6px; color: #e0e0e0; padding: 8px; margin-bottom: 12px; }
+#all-notes-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.note-list-item { background: #333; padding: 10px; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; }
+.note-list-item .info { display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+.note-list-item .url { font-size: 12px; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-list-item .snippet { font-size: 13px; color: #ddd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-list-item .actions button { background: none; border: none; color: #aaa; cursor: pointer; padding: 4px; }
+.note-list-item .actions button:hover { color: #fff; }
