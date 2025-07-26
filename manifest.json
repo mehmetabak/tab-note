@@ -17,9 +17,9 @@
     "default_title": "Toggle TabNote"
   },
   "icons": {
-    "16": "icons/ya.png",
-    "48": "icons/ya.png",
-    "128": "icons/ya.png"
+    "16": "icons/logo.png",
+    "48": "icons/logo.png",
+    "128": "icons/logo.png"
   },
   "web_accessible_resources": [
     {

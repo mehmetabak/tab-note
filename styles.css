@@ -2,7 +2,6 @@
 #tab-note-container {
   position: fixed;
   z-index: 2147483647;
-  /* top/left is static; all movement is handled by transform for performance */
   top: 0;
   left: 0;
   width: 350px;
@@ -20,13 +19,11 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  /* Default transition for showing/hiding */
   transition: opacity 0.2s ease-out, transform 0.2s ease-out;
   visibility: visible;
   opacity: 1;
 }
 
-/* HIGH-PERFORMANCE DRAGGING: Disable transitions and hint browser to use GPU */
 #tab-note-container.is-dragging {
   transition: none;
   will-change: transform;
@@ -35,7 +32,7 @@
 
 #tab-note-container.hidden {
   opacity: 0;
-  transform: scale(0.95) !important; /* Ensure transform override works */
+  transform: scale(0.95) !important;
   visibility: hidden;
   pointer-events: none;
 }
@@ -52,8 +49,8 @@
   background-color: rgba(0,0,0,0.2);
 }
 
-.header-controls-left { display: flex; align-items: center; gap: 8px; }
-.header-controls-right { display: flex; align-items: center; gap: 12px; }
+.header-controls-left, .header-controls-right { display: flex; align-items: center; gap: 8px; }
+.header-controls-right { gap: 12px; }
 
 .control-btn { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.2); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .control-btn svg { width: 8px; height: 8px; color: rgba(0,0,0,0.6); opacity: 0; transition: opacity 0.1s ease-in-out; }
@@ -66,9 +63,10 @@
 .btn-pin.is-unpinned .icon-unlocked { display: block; }
 .btn-pin.is-unpinned .icon-locked { display: none; }
 
-.header-icon-btn { color: #aaa; cursor: pointer; transition: color 0.2s; }
+.header-icon-btn { color: #aaa; cursor: pointer; transition: color 0.2s; position: relative; }
 .header-icon-btn:hover { color: #fff; }
 .header-icon-btn svg { width: 16px; height: 16px; }
+.header-icon-btn .icon-copied { display: none; color: #28c840; } /* Copied checkmark */
 
 /* Content Area */
 #tab-note-body, #tab-note-settings-panel { flex-grow: 1; position: relative; overflow-y: auto; }
@@ -78,11 +76,49 @@
   width: 100%; height: 100%; padding: 12px 16px; box-sizing: border-box;
   overflow-y: auto; line-height: 1.6; font-size: 14px; cursor: pointer; word-wrap: break-word;
 }
+#tab-note-content-view ul { list-style: none; padding-left: 1.5em; }
+#tab-note-content-view li.task-list-item { list-style-type: none; margin-left: -1.5em; }
 #tab-note-content-view a { color: #58a6ff; text-decoration: none; }
 #tab-note-content-view a:hover { text-decoration: underline; }
 #tab-note-content-view code { background-color: rgba(255,255,255,0.1); padding: 2px 5px; border-radius: 4px; font-family: "SF Mono", "Fira Code", monospace; }
 #tab-note-content-view pre { background-color: #1c1c1c; padding: 12px; border-radius: 8px; overflow-x: auto; }
 #tab-note-content-view h1,h2,h3 { margin-top: 1.2em; margin-bottom: 0.6em; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.3em; }
+
+/* -- Interactive Checkbox Styling -- */
+#tab-note-content-view .task-list-item input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: transparent;
+  margin: 0;
+  font: inherit;
+  color: #888;
+  width: 1.15em;
+  height: 1.15em;
+  border: 0.15em solid currentColor;
+  border-radius: 0.25em;
+  transform: translateY(0.075em);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  margin-right: 0.5em;
+}
+#tab-note-content-view .task-list-item input[type="checkbox"]::before {
+  content: "";
+  width: 0.65em;
+  height: 0.65em;
+  transform: scale(0);
+  transition: 120ms transform ease-in-out;
+  box-shadow: inset 1em 1em #34d399; /* Checkmark color */
+  transform-origin: center;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+}
+#tab-note-content-view .task-list-item input[type="checkbox"]:checked::before {
+  transform: scale(1);
+}
+#tab-note-content-view .task-list-item input[type="checkbox"]:checked + label {
+  text-decoration: line-through;
+  color: #888;
+}
 
 /* Raw Textarea for Editing */
 #tab-note-content-edit {
@@ -93,7 +129,7 @@
 
 #tab-note-resizer { width: 20px; height: 20px; position: absolute; bottom: 0; right: 0; cursor: nwse-resize; z-index: 3; }
 
-/* Settings Panel */
+/* Settings Panel (Unchanged) */
 #tab-note-settings-panel { display: none; padding: 16px; flex-direction: column; gap: 20px; }
 .settings-section { display: flex; flex-direction: column; gap: 8px; }
 .settings-section h3 { margin: 0; font-size: 16px; color: #fff; border-bottom: 1px solid #444; padding-bottom: 8px; margin-bottom: 8px; }
