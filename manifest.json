@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "TabNote Pro X",
-  "version": "4.0",
+  "name": "TabNote ",
+  "version": "1.0",
   "description": "A high-performance, feature-rich sticky note for any tab.",
   "permissions": [
     "storage",
