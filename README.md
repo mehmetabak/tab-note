@@ -29,6 +29,7 @@ Our goal is to create a beautiful, frictionless note-taking experience that feel
     -   **Settings Panel:** Customize font size, note opacity, and default note templates.
     -   **Themes:** Choose between dark, light, and ocean color schemes.
     -   **Backup & Restore:** Export all notes to a JSON backup and import it later.
+    -   **Optional Cloud Sync:** Sync notes across devices using Chrome profile storage, with explicit opt-in and local-only fallback when storage quotas are exceeded.
     -   **Keyboard Shortcut:** Toggle the note on the active page with `Alt+Shift+N` (customizable in browser shortcut settings).
     -   **Global Search:** Search notes saved for all websites from the settings panel.
     -   **Snap to Corner:** Instantly move and pin the note to the top-right corner with a single click.
@@ -61,14 +62,13 @@ Using TabNote is incredibly simple:
 
 This project is under continuous development. Here are some of the features on our roadmap:
 
--   **Cloud Sync:** Option to sync notes across devices using Google Drive or other services.
 -   **Official Chrome Web Store Listing.**
 
-Cloud sync is not enabled by default because it sends note contents to a remote account provider; it needs an explicit provider and consent flow. Publishing to the Chrome Web Store also requires the maintainer's developer account.
+Chrome profile sync is off by default. Note contents are sent to Chrome Sync only after the user opts in; quota failures are reported and local notes are preserved. Publishing to the Chrome Web Store requires the maintainer's developer account.
 
 ## Testing
 
-Run the backup validation tests with `node --test`.
+Run the backup and sync validation tests with `node --test`.
 
 The extension requests access to the active tab only after the user clicks its toolbar button or invokes its keyboard shortcut. Rendered Markdown is sanitized before it is added to the page.
 

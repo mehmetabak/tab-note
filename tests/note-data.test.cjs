@@ -4,9 +4,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(require.resolve('../lib/note-data.js'), 'utf8');
-const context = vm.createContext({ URL });
+const context = vm.createContext({ URL, TextEncoder });
 vm.runInContext(source, context);
-const { exportNotes, parseBackup } = context.TabNoteData;
+const { exportNotes, parseBackup, syncEntryFits, syncKeyForNote } = context.TabNoteData;
 
 test('exports only valid note records and normalizes dimensions', () => {
   const exported = JSON.parse(exportNotes({
@@ -55,4 +55,12 @@ test('rejects malformed, oversized, and unsupported backups', () => {
     version: 1,
     notes: [{ key: 'tab_note_v9_final_example.com', note: { content: 3 } }]
   })));
+});
+
+test('creates stable sync keys and enforces the per-item storage limit', () => {
+  const noteKey = 'tab_note_v9_final_example.com';
+  assert.equal(syncKeyForNote(noteKey), syncKeyForNote(noteKey));
+  assert.equal(syncEntryFits(noteKey, { content: 'small note' }), true);
+  assert.equal(syncEntryFits(noteKey, { content: 'x'.repeat(9000) }), false);
+  assert.throws(() => syncKeyForNote('tab_note_settings'));
 });

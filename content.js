@@ -102,6 +102,12 @@
     DOM.viewArea.addEventListener('click', handleViewAreaClick);
     DOM.editArea.addEventListener('blur', switchToViewMode);
     DOM.editArea.addEventListener('input', saveNoteData);
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      handleSyncStorageChange(changes, areaName).catch((error) => {
+        console.error('Cloud sync update failed:', error);
+        reportSyncStatus(`Cloud sync update failed: ${error.message}`);
+      });
+    });
   }
 
   // =================================================================
@@ -226,6 +232,8 @@
   // =================================================================
 
   async function loadNoteData() {
+    const settingsData = await chrome.storage.local.get(settingsKey);
+    if (settingsData[settingsKey]?.cloudSyncEnabled) await pullSyncedNotes();
     const data = await chrome.storage.local.get(storageKey);
     const noteData = TabNoteData.normalizeNote(data[storageKey]) || {};
     currentX = noteData.x ?? 60; currentY = noteData.y ?? 60;
@@ -245,6 +253,14 @@
     if (!DOM.container || DOM.container.classList.contains('hidden')) return;
     const data = { content: DOM.editArea.value, x: currentX, y: currentY, width: DOM.container.style.width, height: DOM.container.style.height, isPinned: !DOM.pinBtn.classList.contains('is-unpinned') };
     await chrome.storage.local.set({ [storageKey]: data });
+    const settings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+    if (settings?.cloudSyncEnabled) {
+      try {
+        await syncNotesToCloud({ [storageKey]: data });
+      } catch (error) {
+        reportSyncStatus(`Saved locally; cloud sync failed: ${error.message}`);
+      }
+    }
   }, 300);
   
   // =================================================================
@@ -261,7 +277,8 @@
       fontSize: Number.isFinite(fontSize) ? Math.min(24, Math.max(10, fontSize)) : 14,
       opacity: Number.isFinite(opacity) ? Math.min(1, Math.max(0.2, opacity)) : 0.95,
       template: typeof settings.template === 'string' ? settings.template.slice(0, 10000) : '',
-      theme: ['dark', 'light', 'ocean'].includes(settings.theme) ? settings.theme : 'dark'
+      theme: ['dark', 'light', 'ocean'].includes(settings.theme) ? settings.theme : 'dark',
+      cloudSyncEnabled: settings.cloudSyncEnabled === true
     };
   }
 
@@ -286,6 +303,9 @@
         <div class="settings-control"><span class="settings-label">Opacity</span><input type="range" id="opacity-slider" min="0.2" max="1" step="0.05"><span id="opacity-value"></span></div>
         <label class="settings-label" for="theme-select">Theme</label>
         <select id="theme-select"><option value="dark">Dark</option><option value="light">Light</option><option value="ocean">Ocean</option></select>
+        <label class="settings-label"><input id="cloud-sync-toggle" type="checkbox"> Sync notes with this Chrome profile</label>
+        <span class="settings-label">Optional. Chrome sync has storage limits; notes stay local if a note exceeds them.</span>
+        <span id="cloud-sync-status" role="status"></span>
       </div>
       <div class="settings-section">
         <h3>Default Template</h3>
@@ -312,6 +332,7 @@
     fontSizeSlider.value = settings.fontSize;
     opacitySlider.value = settings.opacity;
     themeSelect.value = settings.theme;
+    DOM.settingsPanel.querySelector('#cloud-sync-toggle').checked = settings.cloudSyncEnabled;
     templateInput.value = settings.template;
     DOM.settingsPanel.querySelector('#font-size-value').textContent = `${settings.fontSize}px`;
     DOM.settingsPanel.querySelector('#opacity-value').textContent = `${Math.round(settings.opacity * 100)}%`;
@@ -325,6 +346,24 @@
       saveAndApplySettings({ opacity: opacitySlider.value });
     });
     themeSelect.addEventListener('change', () => saveAndApplySettings({ theme: themeSelect.value }));
+    const syncToggle = DOM.settingsPanel.querySelector('#cloud-sync-toggle');
+    syncToggle.addEventListener('change', async () => {
+      syncToggle.disabled = true;
+      try {
+        if (syncToggle.checked) {
+          await enableCloudSync();
+          reportSyncStatus('Cloud sync enabled for this Chrome profile.');
+        } else {
+          await disableCloudSync();
+          reportSyncStatus('Cloud copies removed; this device keeps its local notes.');
+        }
+      } catch (error) {
+        syncToggle.checked = !syncToggle.checked;
+        reportSyncStatus(error.message);
+      } finally {
+        syncToggle.disabled = false;
+      }
+    });
 
     const saveTemplateBtn = DOM.settingsPanel.querySelector('#save-template-btn');
     saveTemplateBtn.addEventListener('click', () => {
@@ -349,6 +388,104 @@
     applySettings(settings);
   }
 
+  async function syncNotesToCloud(notes) {
+    const existing = await chrome.storage.sync.get(null);
+    const updates = {};
+    for (const [noteKey, rawNote] of Object.entries(notes)) {
+      if (!TabNoteData.isNoteKey(noteKey)) continue;
+      const note = TabNoteData.normalizeNote(rawNote);
+      if (!note || !TabNoteData.syncEntryFits(noteKey, note)) {
+        throw new Error('A note is too large for Chrome sync. It remains saved locally.');
+      }
+      const syncKey = TabNoteData.syncKeyForNote(noteKey);
+      if (existing[syncKey]?.key && existing[syncKey].key !== noteKey) {
+        throw new Error('A Chrome sync key collision was detected.');
+      }
+      updates[syncKey] = { key: noteKey, note };
+    }
+
+    const combined = { ...existing, ...updates };
+    if (new TextEncoder().encode(JSON.stringify(combined)).length > 90 * 1024) {
+      throw new Error('Chrome sync storage is full. Notes remain saved locally.');
+    }
+    await chrome.storage.sync.set(updates);
+  }
+
+  async function enableCloudSync() {
+    const localData = await chrome.storage.local.get(null);
+    const notes = Object.fromEntries(
+      Object.entries(localData).filter(([key]) => TabNoteData.isNoteKey(key))
+    );
+    await syncNotesToCloud(notes);
+    await saveAndApplySettings({ cloudSyncEnabled: true });
+    await pullSyncedNotes();
+  }
+
+  async function disableCloudSync() {
+    const currentSettings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+    await saveAndApplySettings({ cloudSyncEnabled: false });
+    const syncData = await chrome.storage.sync.get(null);
+    const keys = Object.keys(syncData).filter((key) => key.startsWith(TabNoteData.syncPrefix));
+    try {
+      if (keys.length) await chrome.storage.sync.remove(keys);
+    } catch (error) {
+      await saveAndApplySettings({ cloudSyncEnabled: currentSettings?.cloudSyncEnabled === true });
+      throw error;
+    }
+  }
+
+  async function pullSyncedNotes() {
+    const syncData = await chrome.storage.sync.get(null);
+    const notes = {};
+    for (const [syncKey, entry] of Object.entries(syncData)) {
+      if (
+        !syncKey.startsWith(TabNoteData.syncPrefix) ||
+        !TabNoteData.isNoteKey(entry?.key) ||
+        TabNoteData.syncKeyForNote(entry.key) !== syncKey
+      ) continue;
+      const note = TabNoteData.normalizeNote(entry.note);
+      if (note) notes[entry.key] = note;
+    }
+    if (Object.keys(notes).length) await chrome.storage.local.set(notes);
+  }
+
+  async function handleSyncStorageChange(changes, areaName) {
+    if (areaName !== 'sync') return;
+    const settings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+    if (!settings?.cloudSyncEnabled) return;
+
+    for (const [syncKey, change] of Object.entries(changes)) {
+      const entry = change.newValue;
+      if (!syncKey.startsWith(TabNoteData.syncPrefix)) continue;
+      if (!entry && TabNoteData.isNoteKey(change.oldValue?.key)) {
+        await chrome.storage.local.remove(change.oldValue.key);
+        if (change.oldValue.key === storageKey) DOM.container.classList.add('hidden');
+        if (DOM.settingsPanel.style.display === 'flex') await renderAllNotesList();
+        continue;
+      }
+      if (!TabNoteData.isNoteKey(entry?.key) || TabNoteData.syncKeyForNote(entry.key) !== syncKey) continue;
+      const note = TabNoteData.normalizeNote(entry.note);
+      if (!note) continue;
+      await chrome.storage.local.set({ [entry.key]: note });
+      if (entry.key === storageKey) {
+        currentX = note.x;
+        currentY = note.y;
+        DOM.container.style.width = note.width;
+        DOM.container.style.height = note.height;
+        DOM.container.style.transform = `translate(${currentX}px, ${currentY}px)`;
+        DOM.editArea.value = note.content;
+        renderMarkdownInto(DOM.viewArea, note.content);
+        makeCheckboxesInteractive();
+      }
+      if (DOM.settingsPanel.style.display === 'flex') await renderAllNotesList();
+    }
+  }
+
+  function reportSyncStatus(message) {
+    const status = DOM.settingsPanel?.querySelector('#cloud-sync-status');
+    if (status) status.textContent = message;
+  }
+
   async function exportNotes() {
     const storage = await chrome.storage.local.get(null);
     const blob = new Blob([TabNoteData.exportNotes(storage)], { type: 'application/json' });
@@ -368,6 +505,8 @@
       if (!file) return;
       const imported = TabNoteData.parseBackup(await file.text());
       await chrome.storage.local.set(imported);
+      const settings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+      if (settings?.cloudSyncEnabled) await syncNotesToCloud(imported);
       const currentNote = imported[storageKey];
       if (currentNote) {
         DOM.editArea.value = currentNote.content;
@@ -385,6 +524,8 @@
 
   async function renderAllNotesList(searchTerm = '') {
     const listContainer = DOM.settingsPanel.querySelector('#all-notes-list');
+    const settings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+    if (settings?.cloudSyncEnabled) await pullSyncedNotes();
     const allData = await chrome.storage.local.get(null);
     listContainer.replaceChildren();
     let count = 0;
@@ -425,6 +566,10 @@
       deleteButton.addEventListener('click', async () => {
         if (!confirm(`Delete note for ${url}?`)) return;
         await chrome.storage.local.remove(key);
+        const currentSettings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+        if (currentSettings?.cloudSyncEnabled) {
+          await chrome.storage.sync.remove(TabNoteData.syncKeyForNote(key));
+        }
         item.remove();
       });
       actions.append(goButton, deleteButton);
