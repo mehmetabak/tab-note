@@ -8,7 +8,7 @@
   min-width: 280px;
   height: 400px;
   min-height: 250px;
-  background-color: rgba(40, 40, 40, 0.95);
+  background-color: rgba(40, 40, 40, var(--tab-note-opacity, 0.95));
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   color: #e0e0e0;
@@ -28,6 +28,27 @@
   transition: none;
   will-change: transform;
   user-select: none;
+}
+
+#tab-note-container[data-theme="light"] {
+  color: #242424;
+  background-color: rgba(250, 250, 250, var(--tab-note-opacity, 0.95));
+  border-color: rgba(0, 0, 0, 0.15);
+}
+
+#tab-note-container[data-theme="light"] #tab-note-header { background-color: rgba(0, 0, 0, 0.06); }
+#tab-note-container[data-theme="light"] #tab-note-content-edit { background-color: #fff; color: #242424; }
+#tab-note-container[data-theme="light"] .settings-section h3 { color: #242424; border-color: #ccc; }
+#tab-note-container[data-theme="light"] .settings-label,
+#tab-note-container[data-theme="light"] .note-list-item .url { color: #555; }
+#tab-note-container[data-theme="light"] .note-list-item { background: #e8e8e8; }
+#tab-note-container[data-theme="light"] .note-list-item .snippet { color: #333; }
+#tab-note-container[data-theme="light"] textarea#template-input,
+#tab-note-container[data-theme="light"] #all-notes-search { background: #fff; color: #242424; border-color: #bbb; }
+
+#tab-note-container[data-theme="ocean"] {
+  background-color: rgba(13, 45, 64, var(--tab-note-opacity, 0.95));
+  border-color: rgba(105, 190, 220, 0.4);
 }
 
 #tab-note-container.hidden {

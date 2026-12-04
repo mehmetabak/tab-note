@@ -5,10 +5,8 @@
   "description": "A high-performance, feature-rich sticky note for any tab.",
   "permissions": [
     "storage",
-    "scripting"
-  ],
-  "host_permissions": [
-    "<all_urls>"
+    "scripting",
+    "activeTab"
   ],
   "background": {
     "service_worker": "background.js"
@@ -16,15 +14,17 @@
   "action": {
     "default_title": "Toggle TabNote"
   },
+  "commands": {
+    "toggle-note": {
+      "suggested_key": {
+        "default": "Alt+Shift+N"
+      },
+      "description": "Toggle TabNote on the active tab"
+    }
+  },
   "icons": {
     "16": "icons/logo.png",
     "48": "icons/logo.png",
     "128": "icons/logo.png"
-  },
-  "web_accessible_resources": [
-    {
-      "resources": ["styles.css"],
-      "matches": ["<all_urls>"]
-    }
-  ]
+  }
 }

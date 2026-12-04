@@ -27,6 +27,10 @@ Our goal is to create a beautiful, frictionless note-taking experience that feel
     -   **Lazy Loading:** The extension only activates when you click the icon, ensuring zero impact on your browser's performance, no matter how many tabs you have open.
 -   **Advanced Customization & Controls:**
     -   **Settings Panel:** Customize font size, note opacity, and default note templates.
+    -   **Themes:** Choose between dark, light, and ocean color schemes.
+    -   **Backup & Restore:** Export all notes to a JSON backup and import it later.
+    -   **Keyboard Shortcut:** Toggle the note on the active page with `Alt+Shift+N` (customizable in browser shortcut settings).
+    -   **Global Search:** Search notes saved for all websites from the settings panel.
     -   **Snap to Corner:** Instantly move and pin the note to the top-right corner with a single click.
     -   **Copy Content:** A one-click button to copy the note's raw content to your clipboard.
 -   **Modern & Intuitive Design:** A sleek, dark-themed UI inspired by macOS aesthetics, designed to be both beautiful and functional.
@@ -58,11 +62,15 @@ Using TabNote is incredibly simple:
 This project is under continuous development. Here are some of the features on our roadmap:
 
 -   **Cloud Sync:** Option to sync notes across devices using Google Drive or other services.
--   **More Themes:** A beautiful light theme and other color variations.
--   **Global Search:** A popup to search through all your notes from anywhere.
--   **Export/Import:** Easily back up and restore your notes as JSON or Markdown files.
--   **Keyboard Shortcuts:** for quick actions like showing/hiding the note.
 -   **Official Chrome Web Store Listing.**
+
+Cloud sync is not enabled by default because it sends note contents to a remote account provider; it needs an explicit provider and consent flow. Publishing to the Chrome Web Store also requires the maintainer's developer account.
+
+## Testing
+
+Run the backup validation tests with `node --test`.
+
+The extension requests access to the active tab only after the user clicks its toolbar button or invokes its keyboard shortcut. Rendered Markdown is sanitized before it is added to the page.
 
 ## 🤝 Contributing
 

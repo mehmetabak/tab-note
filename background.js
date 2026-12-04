@@ -9,37 +9,49 @@ async function injectScripts(tabId) {
     });
     await chrome.scripting.executeScript({
       target: { tabId: tabId },
-      files: ['lib/marked.min.js', 'content.js'],
+      files: ['lib/marked.min.js', 'lib/note-data.js', 'content.js'],
     });
   } catch (err) {
     console.error('Failed to inject scripts:', err);
   }
 }
 
-// Listen for the extension's icon click.
-chrome.action.onClicked.addListener(async (tab) => {
-  // Check if the tab is valid and not a system page.
-  if (tab.url && (tab.url.startsWith('http') || tab.url.startsWith('file'))) {
-    // First, inject the scripts. This is safe to run multiple times; Chrome handles it.
-    await injectScripts(tab.id);
-
-    // After ensuring scripts are there, send the toggle message.
-    try {
-      await chrome.tabs.sendMessage(tab.id, { action: "toggle_note" });
-    } catch (e) {
-      console.error("Could not send toggle message, perhaps the script is still loading.", e);
-    }
-  } else {
-    console.log("TabNote cannot run on this special page.");
+async function toggleNote(tab) {
+  if (!tab?.id || !tab.url || !/^https?:\/\//i.test(tab.url)) {
+    console.log("TabNote can only run on HTTP or HTTPS pages.");
+    return;
   }
+
+  await injectScripts(tab.id);
+  try {
+    await chrome.tabs.sendMessage(tab.id, { action: "toggle_note" });
+  } catch (error) {
+    console.error("Could not toggle TabNote on the active page.", error);
+  }
+}
+
+chrome.action.onClicked.addListener(toggleNote);
+
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== "toggle-note") return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  await toggleNote(tab);
 });
 
 
 // Listen for messages from content scripts (e.g., to open a tab).
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if (request.action === 'open_tab') {
-        chrome.tabs.create({ url: request.url });
-        sendResponse({status: "ok"});
+  if (sender.id !== chrome.runtime.id || request.action !== 'open_tab') return false;
+  try {
+    const url = new URL(request.url);
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      sendResponse({ status: "error", message: "Only HTTP(S) links can be opened." });
+      return false;
     }
-    return true; // Keep message channel open for async response
+    chrome.tabs.create({ url: url.href });
+    sendResponse({ status: "ok" });
+  } catch {
+    sendResponse({ status: "error", message: "Invalid link." });
+  }
+  return false;
 });
