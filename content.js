@@ -37,7 +37,7 @@
       isMarkedReady = true;
       marked.setOptions({ breaks: true, gfm: true, smartLists: true });
       if (DOM.viewArea) {
-        DOM.viewArea.innerHTML = renderMarkdown(DOM.editArea.value);
+        renderMarkdownInto(DOM.viewArea, DOM.editArea.value);
         makeCheckboxesInteractive();
       }
     } else {
@@ -102,15 +102,70 @@
     DOM.viewArea.addEventListener('click', handleViewAreaClick);
     DOM.editArea.addEventListener('blur', switchToViewMode);
     DOM.editArea.addEventListener('input', saveNoteData);
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      handleSyncStorageChange(changes, areaName).catch((error) => {
+        console.error('Cloud sync update failed:', error);
+        reportSyncStatus(`Cloud sync update failed: ${error.message}`);
+      });
+    });
   }
 
   // =================================================================
   // == UI ACTIONS & INTERACTIONS
   // =================================================================
 
-  function renderMarkdown(text) { if (isMarkedReady) return marked.parse(text); return text.replace(/</g, "<").replace(/>/g, ">"); }
+  function escapeHtml(text) {
+    return text.replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[character]);
+  }
+
+  function renderMarkdownInto(target, text) {
+    const markdown = String(text || '');
+    const html = isMarkedReady ? marked.parse(markdown) : escapeHtml(markdown).replace(/\n/g, '<br>');
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const allowedTags = new Set([
+      'A', 'BLOCKQUOTE', 'BR', 'CODE', 'DEL', 'EM', 'H1', 'H2', 'H3', 'H4',
+      'H5', 'H6', 'HR', 'INPUT', 'LI', 'OL', 'P', 'PRE', 'S', 'STRONG',
+      'TABLE', 'TBODY', 'TD', 'TH', 'THEAD', 'TR', 'UL'
+    ]);
+
+    template.content.querySelectorAll('*').forEach((element) => {
+      if (!allowedTags.has(element.tagName)) {
+        element.replaceWith(document.createTextNode(element.textContent || ''));
+        return;
+      }
+      Array.from(element.attributes).forEach(({ name, value }) => {
+        const keepClass = name === 'class' &&
+          value.split(/\s+/).every((token) => ['task-list-item', 'contains-task-list'].includes(token));
+        const keepInputAttribute = element.tagName === 'INPUT' &&
+          ['type', 'checked', 'disabled'].includes(name) &&
+          (name !== 'type' || value === 'checkbox');
+        const keepTitle = name === 'title';
+        const keepSafeLink = element.tagName === 'A' && name === 'href' &&
+          isSafeLink(value);
+        if (!keepClass && !keepInputAttribute && !keepTitle && !keepSafeLink) {
+          element.removeAttribute(name);
+        }
+      });
+      if (element.tagName === 'INPUT' && element.getAttribute('type') !== 'checkbox') {
+        element.remove();
+      }
+    });
+    target.replaceChildren(template.content);
+  }
+
+  function isSafeLink(value) {
+    try {
+      return ['http:', 'https:', 'mailto:'].includes(new URL(value, location.href).protocol);
+    } catch {
+      return false;
+    }
+  }
+
   function switchToEditMode() { DOM.viewArea.style.display = 'none'; DOM.editArea.style.display = 'block'; DOM.editArea.focus(); const end = DOM.editArea.value.length; DOM.editArea.setSelectionRange(end, end); }
-  function switchToViewMode() { DOM.viewArea.innerHTML = renderMarkdown(DOM.editArea.value); makeCheckboxesInteractive(); DOM.editArea.style.display = 'none'; DOM.viewArea.style.display = 'block'; saveNoteData.flush(); }
+  function switchToViewMode() { renderMarkdownInto(DOM.viewArea, DOM.editArea.value); makeCheckboxesInteractive(); DOM.editArea.style.display = 'none'; DOM.viewArea.style.display = 'block'; saveNoteData.flush(); }
   function snapToCorner() { const noteWidth = DOM.container.offsetWidth; const margin = 20; currentX = window.innerWidth - noteWidth - margin; currentY = margin; DOM.container.style.transition = 'transform 0.3s cubic-bezier(0.25, 1, 0.5, 1)'; DOM.container.style.transform = `translate(${currentX}px, ${currentY}px)`; setTimeout(() => { DOM.container.style.transition = ''; }, 300); updatePinStatus(true); saveNoteData(); }
   
   function copyContent() {
@@ -177,9 +232,11 @@
   // =================================================================
 
   async function loadNoteData() {
+    const settingsData = await chrome.storage.local.get(settingsKey);
+    if (settingsData[settingsKey]?.cloudSyncEnabled) await pullSyncedNotes();
     const data = await chrome.storage.local.get(storageKey);
-    const noteData = data[storageKey] || {};
-    currentX = noteData.x || 60; currentY = noteData.y || 60;
+    const noteData = TabNoteData.normalizeNote(data[storageKey]) || {};
+    currentX = noteData.x ?? 60; currentY = noteData.y ?? 60;
     const width = noteData.width || '350px'; const height = noteData.height || '400px';
     const isPinned = noteData.isPinned !== false;
     DOM.container.style.transform = `translate(${currentX}px, ${currentY}px)`;
@@ -196,6 +253,14 @@
     if (!DOM.container || DOM.container.classList.contains('hidden')) return;
     const data = { content: DOM.editArea.value, x: currentX, y: currentY, width: DOM.container.style.width, height: DOM.container.style.height, isPinned: !DOM.pinBtn.classList.contains('is-unpinned') };
     await chrome.storage.local.set({ [storageKey]: data });
+    const settings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+    if (settings?.cloudSyncEnabled) {
+      try {
+        await syncNotesToCloud({ [storageKey]: data });
+      } catch (error) {
+        reportSyncStatus(`Saved locally; cloud sync failed: ${error.message}`);
+      }
+    }
   }, 300);
   
   // =================================================================
@@ -205,12 +270,299 @@
   function togglePin() { const isPinned = DOM.pinBtn.classList.contains('is-unpinned'); updatePinStatus(isPinned); saveNoteData(); }
   function updatePinStatus(shouldBePinned) { if (shouldBePinned) { DOM.pinBtn.classList.remove('is-unpinned'); DOM.container.style.position = 'fixed'; } else { DOM.pinBtn.classList.add('is-unpinned'); DOM.container.style.position = 'absolute'; } }
   function debounce(func, wait) { let timeout; const debounced = (...args) => { clearTimeout(timeout); timeout = setTimeout(() => func.apply(this, args), wait); }; debounced.flush = () => { clearTimeout(timeout); func.apply(this, []); }; return debounced; }
-  async function loadSettings() { const data = await chrome.storage.local.get(settingsKey); const settings = data[settingsKey] || { fontSize: 14, opacity: 0.95 }; applySettings(settings); }
-  function applySettings(settings) { DOM.body.style.fontSize = `${settings.fontSize}px`; DOM.container.style.backgroundColor = `rgba(40, 40, 40, ${settings.opacity})`; }
+  function normalizeSettings(settings = {}) {
+    const fontSize = Number(settings.fontSize);
+    const opacity = Number(settings.opacity);
+    return {
+      fontSize: Number.isFinite(fontSize) ? Math.min(24, Math.max(10, fontSize)) : 14,
+      opacity: Number.isFinite(opacity) ? Math.min(1, Math.max(0.2, opacity)) : 0.95,
+      template: typeof settings.template === 'string' ? settings.template.slice(0, 10000) : '',
+      theme: ['dark', 'light', 'ocean'].includes(settings.theme) ? settings.theme : 'dark',
+      cloudSyncEnabled: settings.cloudSyncEnabled === true
+    };
+  }
+
+  async function loadSettings() {
+    const data = await chrome.storage.local.get(settingsKey);
+    applySettings(normalizeSettings(data[settingsKey]));
+  }
+
+  function applySettings(settings) {
+    DOM.body.style.fontSize = `${settings.fontSize}px`;
+    DOM.container.dataset.theme = settings.theme;
+    DOM.container.style.setProperty('--tab-note-opacity', settings.opacity);
+  }
   async function toggleSettingsPanel() { const isHidden = DOM.settingsPanel.style.display === 'none' || DOM.settingsPanel.style.display === ''; if (isHidden) { switchToViewMode(); DOM.body.style.display = 'none'; DOM.settingsPanel.style.display = 'flex'; await renderSettingsPanel(); } else { DOM.settingsPanel.style.display = 'none'; DOM.body.style.display = 'block'; } }
-  async function renderSettingsPanel() { const data = await chrome.storage.local.get(settingsKey); const settings = data[settingsKey] || { fontSize: 14, opacity: 0.95, template: '' }; DOM.settingsPanel.innerHTML = `<div class="settings-section"><h3>Appearance</h3><div class="settings-control"><span class="settings-label">Font Size</span><input type="range" id="font-size-slider" min="10" max="24" value="${settings.fontSize}"><span id="font-size-value">${settings.fontSize}px</span></div><div class="settings-control"><span class="settings-label">Opacity</span><input type="range" id="opacity-slider" min="0.2" max="1" step="0.05" value="${settings.opacity}"><span id="opacity-value">${Math.round(settings.opacity * 100)}%</span></div></div><div class="settings-section"><h3>Default Template</h3><textarea id="template-input" placeholder="e.g., # To-Do\n\n- [ ] Task 1">${settings.template}</textarea><button id="save-template-btn" class="settings-button">Save Template</button></div><div class="settings-section"><h3>All Notes</h3><input type="text" id="all-notes-search" placeholder="Search notes..."><div id="all-notes-list">Loading...</div></div>`; const fontSizeSlider = DOM.settingsPanel.querySelector('#font-size-slider'); fontSizeSlider.addEventListener('input', () => { DOM.settingsPanel.querySelector('#font-size-value').textContent = `${fontSizeSlider.value}px`; saveAndApplySettings({ fontSize: fontSizeSlider.value }); }); const opacitySlider = DOM.settingsPanel.querySelector('#opacity-slider'); opacitySlider.addEventListener('input', () => { DOM.settingsPanel.querySelector('#opacity-value').textContent = `${Math.round(opacitySlider.value * 100)}%`; saveAndApplySettings({ opacity: opacitySlider.value }); }); const saveTemplateBtn = DOM.settingsPanel.querySelector('#save-template-btn'); saveTemplateBtn.addEventListener('click', () => { const template = DOM.settingsPanel.querySelector('#template-input').value; saveAndApplySettings({ template: template }); saveTemplateBtn.textContent = 'Saved ✓'; setTimeout(() => { saveTemplateBtn.textContent = 'Save Template'; }, 2000); }); await renderAllNotesList(); DOM.settingsPanel.querySelector('#all-notes-search').addEventListener('input', (e) => { renderAllNotesList(e.target.value.toLowerCase()); }); }
-  async function saveAndApplySettings(newSetting) { const data = await chrome.storage.local.get(settingsKey); let settings = data[settingsKey] || { fontSize: 14, opacity: 0.95, template: '' }; settings = { ...settings, ...newSetting }; await chrome.storage.local.set({ [settingsKey]: settings }); applySettings(settings); }
-  async function renderAllNotesList(searchTerm = '') { const listContainer = DOM.settingsPanel.querySelector('#all-notes-list'); listContainer.innerHTML = 'Loading...'; const allData = await chrome.storage.local.get(null); let noteItems = ''; for (const key in allData) { if (key.startsWith('tab_note_v9_final_')) { const noteData = allData[key]; const url = `https://${key.substring('tab_note_v9_final_'.length)}`; if (searchTerm && !noteData.content.toLowerCase().includes(searchTerm) && !url.toLowerCase().includes(searchTerm)) continue; noteItems += `<div class="note-list-item" data-key="${key}" data-url="${url}"><div class="info"><span class="url">${url}</span><span class="snippet">${noteData.content.substring(0, 40).replace(/\n/g, ' ')}...</span></div><div class="actions"><button class="btn-goto" title="Go to Tab">➔</button><button class="btn-delete" title="Delete Note">🗑️</button></div></div>`; } } listContainer.innerHTML = noteItems || 'No notes found.'; listContainer.querySelectorAll('.btn-goto').forEach(btn => btn.addEventListener('click', (e) => chrome.runtime.sendMessage({ action: 'open_tab', url: e.currentTarget.closest('.note-list-item').dataset.url }))); listContainer.querySelectorAll('.btn-delete').forEach(btn => btn.addEventListener('click', async (e) => { const item = e.currentTarget.closest('.note-list-item'); if (confirm(`Delete note for ${item.dataset.url}?`)) { await chrome.storage.local.remove(item.dataset.key); item.remove(); } })); }
+  async function renderSettingsPanel() {
+    const data = await chrome.storage.local.get(settingsKey);
+    const settings = normalizeSettings(data[settingsKey]);
+    DOM.settingsPanel.innerHTML = `
+      <div class="settings-section">
+        <h3>Appearance</h3>
+        <div class="settings-control"><span class="settings-label">Font Size</span><input type="range" id="font-size-slider" min="10" max="24"><span id="font-size-value"></span></div>
+        <div class="settings-control"><span class="settings-label">Opacity</span><input type="range" id="opacity-slider" min="0.2" max="1" step="0.05"><span id="opacity-value"></span></div>
+        <label class="settings-label" for="theme-select">Theme</label>
+        <select id="theme-select"><option value="dark">Dark</option><option value="light">Light</option><option value="ocean">Ocean</option></select>
+        <label class="settings-label"><input id="cloud-sync-toggle" type="checkbox"> Sync notes with this Chrome profile</label>
+        <span class="settings-label">Optional. Chrome sync has storage limits; notes stay local if a note exceeds them.</span>
+        <span id="cloud-sync-status" role="status"></span>
+      </div>
+      <div class="settings-section">
+        <h3>Default Template</h3>
+        <textarea id="template-input" placeholder="e.g., # To-Do\n\n- [ ] Task 1"></textarea>
+        <button id="save-template-btn" class="settings-button">Save Template</button>
+      </div>
+      <div class="settings-section">
+        <h3>All Notes</h3>
+        <input type="text" id="all-notes-search" placeholder="Search notes...">
+        <div id="all-notes-list">Loading...</div>
+      </div>
+      <div class="settings-section">
+        <h3>Backup</h3>
+        <button id="export-notes-btn" class="settings-button">Export Notes (JSON)</button>
+        <button id="import-notes-btn" class="settings-button">Import Notes (JSON)</button>
+        <input id="import-notes-file" type="file" accept="application/json,.json" hidden>
+        <span id="backup-status" role="status"></span>
+      </div>`;
+
+    const fontSizeSlider = DOM.settingsPanel.querySelector('#font-size-slider');
+    const opacitySlider = DOM.settingsPanel.querySelector('#opacity-slider');
+    const themeSelect = DOM.settingsPanel.querySelector('#theme-select');
+    const templateInput = DOM.settingsPanel.querySelector('#template-input');
+    fontSizeSlider.value = settings.fontSize;
+    opacitySlider.value = settings.opacity;
+    themeSelect.value = settings.theme;
+    DOM.settingsPanel.querySelector('#cloud-sync-toggle').checked = settings.cloudSyncEnabled;
+    templateInput.value = settings.template;
+    DOM.settingsPanel.querySelector('#font-size-value').textContent = `${settings.fontSize}px`;
+    DOM.settingsPanel.querySelector('#opacity-value').textContent = `${Math.round(settings.opacity * 100)}%`;
+
+    fontSizeSlider.addEventListener('input', () => {
+      DOM.settingsPanel.querySelector('#font-size-value').textContent = `${fontSizeSlider.value}px`;
+      saveAndApplySettings({ fontSize: fontSizeSlider.value });
+    });
+    opacitySlider.addEventListener('input', () => {
+      DOM.settingsPanel.querySelector('#opacity-value').textContent = `${Math.round(opacitySlider.value * 100)}%`;
+      saveAndApplySettings({ opacity: opacitySlider.value });
+    });
+    themeSelect.addEventListener('change', () => saveAndApplySettings({ theme: themeSelect.value }));
+    const syncToggle = DOM.settingsPanel.querySelector('#cloud-sync-toggle');
+    syncToggle.addEventListener('change', async () => {
+      syncToggle.disabled = true;
+      try {
+        if (syncToggle.checked) {
+          await enableCloudSync();
+          reportSyncStatus('Cloud sync enabled for this Chrome profile.');
+        } else {
+          await disableCloudSync();
+          reportSyncStatus('Cloud copies removed; this device keeps its local notes.');
+        }
+      } catch (error) {
+        syncToggle.checked = !syncToggle.checked;
+        reportSyncStatus(error.message);
+      } finally {
+        syncToggle.disabled = false;
+      }
+    });
+
+    const saveTemplateBtn = DOM.settingsPanel.querySelector('#save-template-btn');
+    saveTemplateBtn.addEventListener('click', () => {
+      saveAndApplySettings({ template: templateInput.value });
+      saveTemplateBtn.textContent = 'Saved ✓';
+      setTimeout(() => { saveTemplateBtn.textContent = 'Save Template'; }, 2000);
+    });
+    DOM.settingsPanel.querySelector('#all-notes-search').addEventListener('input', (event) => {
+      renderAllNotesList(event.target.value.toLowerCase());
+    });
+    DOM.settingsPanel.querySelector('#export-notes-btn').addEventListener('click', exportNotes);
+    const importInput = DOM.settingsPanel.querySelector('#import-notes-file');
+    DOM.settingsPanel.querySelector('#import-notes-btn').addEventListener('click', () => importInput.click());
+    importInput.addEventListener('change', importNotes);
+    await renderAllNotesList();
+  }
+
+  async function saveAndApplySettings(newSetting) {
+    const data = await chrome.storage.local.get(settingsKey);
+    const settings = normalizeSettings({ ...data[settingsKey], ...newSetting });
+    await chrome.storage.local.set({ [settingsKey]: settings });
+    applySettings(settings);
+  }
+
+  async function syncNotesToCloud(notes) {
+    await TabNoteData.syncNotes(chrome.storage.sync, notes);
+  }
+
+  async function enableCloudSync() {
+    const localData = await chrome.storage.local.get(null);
+    const notes = Object.fromEntries(
+      Object.entries(localData).filter(([key]) => TabNoteData.isNoteKey(key))
+    );
+    await syncNotesToCloud(notes);
+    await saveAndApplySettings({ cloudSyncEnabled: true });
+    try {
+      await pullSyncedNotes();
+    } catch (error) {
+      await saveAndApplySettings({ cloudSyncEnabled: false });
+      throw error;
+    }
+  }
+
+  async function disableCloudSync() {
+    const currentSettings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+    await saveAndApplySettings({ cloudSyncEnabled: false });
+    const syncData = await chrome.storage.sync.get(null);
+    const keys = Object.keys(syncData).filter((key) => key.startsWith(TabNoteData.syncPrefix));
+    try {
+      if (keys.length) await chrome.storage.sync.remove(keys);
+    } catch (error) {
+      await saveAndApplySettings({ cloudSyncEnabled: currentSettings?.cloudSyncEnabled === true });
+      throw error;
+    }
+  }
+
+  async function pullSyncedNotes() {
+    const syncData = await chrome.storage.sync.get(null);
+    const notes = TabNoteData.readSyncedNotes(syncData);
+    if (Object.keys(notes).length) await chrome.storage.local.set(notes);
+  }
+
+  async function handleSyncStorageChange(changes, areaName) {
+    if (areaName !== 'sync') return;
+    const settings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+    if (!settings?.cloudSyncEnabled) return;
+
+    for (const [syncKey, change] of Object.entries(changes)) {
+      const entry = change.newValue;
+      if (!syncKey.startsWith(TabNoteData.syncPrefix)) continue;
+      if (!entry && TabNoteData.isNoteKey(change.oldValue?.key)) {
+        await chrome.storage.local.remove(change.oldValue.key);
+        if (change.oldValue.key === storageKey) DOM.container.classList.add('hidden');
+        if (DOM.settingsPanel.style.display === 'flex') await renderAllNotesList();
+        continue;
+      }
+      if (!TabNoteData.isNoteKey(entry?.key) || TabNoteData.syncKeyForNote(entry.key) !== syncKey) continue;
+      const note = TabNoteData.normalizeNote(entry.note);
+      if (!note) continue;
+      await chrome.storage.local.set({ [entry.key]: note });
+      if (entry.key === storageKey) {
+        currentX = note.x;
+        currentY = note.y;
+        DOM.container.style.width = note.width;
+        DOM.container.style.height = note.height;
+        DOM.container.style.transform = `translate(${currentX}px, ${currentY}px)`;
+        updatePinStatus(note.isPinned);
+        DOM.editArea.value = note.content;
+        renderMarkdownInto(DOM.viewArea, note.content);
+        makeCheckboxesInteractive();
+      }
+      if (DOM.settingsPanel.style.display === 'flex') await renderAllNotesList();
+    }
+  }
+
+  function reportSyncStatus(message) {
+    const status = DOM.settingsPanel?.querySelector('#cloud-sync-status');
+    if (status) status.textContent = message;
+  }
+
+  async function exportNotes() {
+    const storage = await chrome.storage.local.get(null);
+    const blob = new Blob([TabNoteData.exportNotes(storage)], { type: 'application/json' });
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = 'tabnote-backup.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+  }
+
+  async function importNotes(event) {
+    const input = event.currentTarget;
+    const status = DOM.settingsPanel.querySelector('#backup-status');
+    try {
+      const file = input.files?.[0];
+      if (!file) return;
+      const imported = TabNoteData.parseBackup(await file.text());
+      await chrome.storage.local.set(imported);
+      const settings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+      if (settings?.cloudSyncEnabled) await syncNotesToCloud(imported);
+      const currentNote = imported[storageKey];
+      if (currentNote) {
+        currentX = currentNote.x;
+        currentY = currentNote.y;
+        DOM.container.style.width = currentNote.width;
+        DOM.container.style.height = currentNote.height;
+        DOM.container.style.transform = `translate(${currentX}px, ${currentY}px)`;
+        updatePinStatus(currentNote.isPinned);
+        DOM.editArea.value = currentNote.content;
+        renderMarkdownInto(DOM.viewArea, currentNote.content);
+        makeCheckboxesInteractive();
+      }
+      status.textContent = 'Notes imported.';
+      await renderAllNotesList();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      input.value = '';
+    }
+  }
+
+  async function renderAllNotesList(searchTerm = '') {
+    const listContainer = DOM.settingsPanel.querySelector('#all-notes-list');
+    const settings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+    if (settings?.cloudSyncEnabled) await pullSyncedNotes();
+    const allData = await chrome.storage.local.get(null);
+    listContainer.replaceChildren();
+    let count = 0;
+    for (const [key, noteData] of Object.entries(allData)) {
+      if (!TabNoteData.isNoteKey(key) || typeof noteData?.content !== 'string') continue;
+      const hostname = key.substring('tab_note_v9_final_'.length);
+      const url = `https://${hostname}`;
+      if (
+        searchTerm &&
+        !noteData.content.toLowerCase().includes(searchTerm) &&
+        !url.toLowerCase().includes(searchTerm)
+      ) continue;
+
+      const item = document.createElement('div');
+      item.className = 'note-list-item';
+      item.dataset.key = key;
+      item.dataset.url = url;
+      const info = document.createElement('div');
+      info.className = 'info';
+      const urlLabel = document.createElement('span');
+      urlLabel.className = 'url';
+      urlLabel.textContent = url;
+      const snippet = document.createElement('span');
+      snippet.className = 'snippet';
+      snippet.textContent = `${noteData.content.substring(0, 40).replace(/\n/g, ' ')}...`;
+      info.append(urlLabel, snippet);
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const goButton = document.createElement('button');
+      goButton.className = 'btn-goto';
+      goButton.title = 'Go to Tab';
+      goButton.textContent = '➔';
+      goButton.addEventListener('click', () => chrome.runtime.sendMessage({ action: 'open_tab', url }));
+      const deleteButton = document.createElement('button');
+      deleteButton.className = 'btn-delete';
+      deleteButton.title = 'Delete Note';
+      deleteButton.textContent = '🗑️';
+      deleteButton.addEventListener('click', async () => {
+        if (!confirm(`Delete note for ${url}?`)) return;
+        await chrome.storage.local.remove(key);
+        const currentSettings = (await chrome.storage.local.get(settingsKey))[settingsKey];
+        if (currentSettings?.cloudSyncEnabled) {
+          await chrome.storage.sync.remove(TabNoteData.syncKeyForNote(key));
+        }
+        item.remove();
+      });
+      actions.append(goButton, deleteButton);
+      item.append(info, actions);
+      listContainer.appendChild(item);
+      count++;
+    }
+    if (!count) listContainer.textContent = 'No notes found.';
+  }
   
   // =================================================================
   // == MESSAGE LISTENER (ENTRY POINT)
