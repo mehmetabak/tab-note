@@ -389,26 +389,7 @@
   }
 
   async function syncNotesToCloud(notes) {
-    const existing = await chrome.storage.sync.get(null);
-    const updates = {};
-    for (const [noteKey, rawNote] of Object.entries(notes)) {
-      if (!TabNoteData.isNoteKey(noteKey)) continue;
-      const note = TabNoteData.normalizeNote(rawNote);
-      if (!note || !TabNoteData.syncEntryFits(noteKey, note)) {
-        throw new Error('A note is too large for Chrome sync. It remains saved locally.');
-      }
-      const syncKey = TabNoteData.syncKeyForNote(noteKey);
-      if (existing[syncKey]?.key && existing[syncKey].key !== noteKey) {
-        throw new Error('A Chrome sync key collision was detected.');
-      }
-      updates[syncKey] = { key: noteKey, note };
-    }
-
-    const combined = { ...existing, ...updates };
-    if (new TextEncoder().encode(JSON.stringify(combined)).length > 90 * 1024) {
-      throw new Error('Chrome sync storage is full. Notes remain saved locally.');
-    }
-    await chrome.storage.sync.set(updates);
+    await TabNoteData.syncNotes(chrome.storage.sync, notes);
   }
 
   async function enableCloudSync() {
@@ -418,7 +399,12 @@
     );
     await syncNotesToCloud(notes);
     await saveAndApplySettings({ cloudSyncEnabled: true });
-    await pullSyncedNotes();
+    try {
+      await pullSyncedNotes();
+    } catch (error) {
+      await saveAndApplySettings({ cloudSyncEnabled: false });
+      throw error;
+    }
   }
 
   async function disableCloudSync() {
@@ -436,16 +422,7 @@
 
   async function pullSyncedNotes() {
     const syncData = await chrome.storage.sync.get(null);
-    const notes = {};
-    for (const [syncKey, entry] of Object.entries(syncData)) {
-      if (
-        !syncKey.startsWith(TabNoteData.syncPrefix) ||
-        !TabNoteData.isNoteKey(entry?.key) ||
-        TabNoteData.syncKeyForNote(entry.key) !== syncKey
-      ) continue;
-      const note = TabNoteData.normalizeNote(entry.note);
-      if (note) notes[entry.key] = note;
-    }
+    const notes = TabNoteData.readSyncedNotes(syncData);
     if (Object.keys(notes).length) await chrome.storage.local.set(notes);
   }
 
@@ -473,6 +450,7 @@
         DOM.container.style.width = note.width;
         DOM.container.style.height = note.height;
         DOM.container.style.transform = `translate(${currentX}px, ${currentY}px)`;
+        updatePinStatus(note.isPinned);
         DOM.editArea.value = note.content;
         renderMarkdownInto(DOM.viewArea, note.content);
         makeCheckboxesInteractive();
@@ -509,6 +487,12 @@
       if (settings?.cloudSyncEnabled) await syncNotesToCloud(imported);
       const currentNote = imported[storageKey];
       if (currentNote) {
+        currentX = currentNote.x;
+        currentY = currentNote.y;
+        DOM.container.style.width = currentNote.width;
+        DOM.container.style.height = currentNote.height;
+        DOM.container.style.transform = `translate(${currentX}px, ${currentY}px)`;
+        updatePinStatus(currentNote.isPinned);
         DOM.editArea.value = currentNote.content;
         renderMarkdownInto(DOM.viewArea, currentNote.content);
         makeCheckboxesInteractive();

@@ -6,7 +6,14 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../lib/note-data.js'), 'utf8');
 const context = vm.createContext({ URL, TextEncoder });
 vm.runInContext(source, context);
-const { exportNotes, parseBackup, syncEntryFits, syncKeyForNote } = context.TabNoteData;
+const {
+  exportNotes,
+  parseBackup,
+  readSyncedNotes,
+  syncEntryFits,
+  syncKeyForNote,
+  syncNotes
+} = context.TabNoteData;
 
 test('exports only valid note records and normalizes dimensions', () => {
   const exported = JSON.parse(exportNotes({
@@ -63,4 +70,37 @@ test('creates stable sync keys and enforces the per-item storage limit', () => {
   assert.equal(syncEntryFits(noteKey, { content: 'small note' }), true);
   assert.equal(syncEntryFits(noteKey, { content: 'x'.repeat(9000) }), false);
   assert.throws(() => syncKeyForNote('tab_note_settings'));
+});
+
+test('syncs valid notes and reads only matching note records', async () => {
+  const data = {};
+  const storage = {
+    get: async () => data,
+    set: async (updates) => Object.assign(data, updates)
+  };
+  const noteKey = 'tab_note_v9_final_example.com';
+  await syncNotes(storage, { [noteKey]: { content: 'Shared note' } });
+
+  assert.equal(Object.keys(readSyncedNotes(data)).length, 1);
+  assert.equal(readSyncedNotes(data)[noteKey].content, 'Shared note');
+  assert.equal(Object.keys(readSyncedNotes({
+    unexpected: { key: noteKey, note: { content: 'x' } }
+  })).length, 0);
+});
+
+test('does not partially sync when per-item or total quotas are exceeded', async () => {
+  const data = {};
+  const storage = {
+    get: async () => data,
+    set: async (updates) => Object.assign(data, updates)
+  };
+  const noteKey = 'tab_note_v9_final_example.com';
+
+  await assert.rejects(() => syncNotes(storage, {
+    [noteKey]: { content: 'x'.repeat(9000) }
+  }), /too large/);
+  await assert.rejects(() => syncNotes(storage, {
+    [noteKey]: { content: 'small' }
+  }, 1), /storage is full/);
+  assert.deepEqual(data, {});
 });
